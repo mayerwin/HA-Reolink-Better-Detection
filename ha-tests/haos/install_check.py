@@ -164,6 +164,7 @@ async def main():
                 return await f(*a)
             except SystemExit:
                 print((await logs(h, app))[-6000:], flush=True)
+                console("grep -m1 'model name' /proc/cpuinfo; grep -m1 flags /proc/cpuinfo", "dmesg | grep -iE 'trap|opcode|segfault|oom' | tail -5", wait=6)
                 raise
         n = await tell(h.until, "it asks for the restart", notice, 180)
         say("     \"" + n["message"][:90] + "...\"")
@@ -216,7 +217,7 @@ async def main():
 
 def machine(disk):
     code = next(p for p in ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_CODE.fd") if os.path.exists(p))
-    return subprocess.Popen(["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "7168", "-machine", "q35", "-display", "none", "-chardev", "socket,id=c,path=console.sock,server=on,wait=off,logfile=haos.log", "-serial", "chardev:c",
+    return subprocess.Popen(["qemu-system-x86_64", "-enable-kvm", "-cpu", os.environ.get("CPU_TYPE", "host"), "-smp", "4", "-m", "7168", "-machine", "q35", "-display", "none", "-chardev", "socket,id=c,path=console.sock,server=on,wait=off,logfile=haos.log", "-serial", "chardev:c",
         "-drive", f"if=pflash,format=raw,readonly=on,file={code}", "-drive", f"file={disk},if=virtio,cache=unsafe,discard=unmap",
         "-netdev", "user,id=n,hostfwd=tcp:127.0.0.1:8123-:80", "-device", "virtio-net-pci,netdev=n"])
 

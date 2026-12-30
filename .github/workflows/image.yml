@@ -30,7 +30,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions: {contents: read, packages: read}
-    env: {HAOS: "18.4"}
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: ["host", "host,-amx-tile,-amx-int8,-amx-bf16,-amx-fp16", "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+aes"]   # the last one: an old or a plain virtual processor
+    env: {HAOS: "18.4", CPU_TYPE: "${{ matrix.cpu }}"}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/login-action@v3
