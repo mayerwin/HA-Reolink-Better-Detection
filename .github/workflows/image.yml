@@ -23,7 +23,7 @@ jobs:
         with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
       - run: docker build -t $IMAGE:${GITHUB_REF_NAME#v} -f detection/Dockerfile .
       - run: docker run --rm --network none -v "$PWD:/repo:ro" -e DEVICE=CPU $IMAGE:${GITHUB_REF_NAME#v} python3 /repo/detection/tests/image_check.py 150
-      - run: docker push $IMAGE:${GITHUB_REF_NAME#v}
+      - run: for i in 1 2 3 4; do docker push -q $IMAGE:${GITHUB_REF_NAME#v} && exit 0; sleep 30; done; exit 1   # the registry sometimes refuses for a moment
   installation:
     needs: image
     if: always() && (needs.image.result == 'success' || (github.ref_type != 'tag' && inputs.version))
@@ -42,6 +42,7 @@ jobs:
       - name: Home Assistant OS and the camera
         run: |
           (curl -fsSL https://github.com/home-assistant/operating-system/releases/download/$HAOS/haos_ova-$HAOS.qcow2.xz | xz -d > haos.qcow2 && qemu-img resize haos.qcow2 40G) & A=$!
+          for i in 1 2 3 4; do docker pull -q $IMAGE:$V && break; sleep 30; done
           docker run --rm -v "$PWD:/w" -w /w --user root $IMAGE:$V python3 ha-tests/haos/camera.py film film.mp4; wait $A
           docker run -d --network host -e MTX_RTSPADDRESS=:554 -e MTX_RTSPTRANSPORTS=tcp docker.io/bluenviron/mediamtx:1
           sudo nohup python3 ha-tests/haos/camera.py api > camera.log 2>&1 &
