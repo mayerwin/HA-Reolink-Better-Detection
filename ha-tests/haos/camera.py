@@ -1,6 +1,6 @@
 """A Reolink camera that does not exist, for install_check.py: camera.py api   answers the questions of setup.py on https port 443;   camera.py film OUT.mp4   makes 50 s of film
 (runs inside the detection's image, which has the picture of the person): nobody, then somebody walks through."""
-import http.server, json, ssl, subprocess, sys
+import http.server, json, ssl, subprocess, sys, time
 
 ANSWERS = {
     "Login": {"Token": {"name": "test", "leaseTime": 3600}}, "Logout": {}, "GetDevInfo": {"DevInfo": {"channelNum": 1, "model": "Test"}}, "GetDevName": {"DevName": {"name": "Door"}},
@@ -24,7 +24,13 @@ class H(http.server.BaseHTTPRequestHandler):
 def api():
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=camera", "-keyout", "cam.key", "-out", "cam.crt"], check=True, capture_output=True)
     c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain("cam.crt", "cam.key")
-    s = http.server.ThreadingHTTPServer(("", 443), H)
+    for i in range(20):  # the virtual machine reaches 127.0.0.1 of this machine as 10.0.2.2
+        try:
+            s = http.server.ThreadingHTTPServer(("127.0.0.1", 443), H)
+            break
+        except OSError as x:
+            print(x, subprocess.run("ss -Htanp 'sport = :443'", shell=True, capture_output=True, text=True).stdout, flush=True)
+            time.sleep(3)
     s.socket = c.wrap_socket(s.socket, server_side=True)
     s.serve_forever()
 
