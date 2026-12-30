@@ -3,7 +3,7 @@
 #   run.sh OUT STORY ...     all at once, each about a minute
 # Expected beside this file: probe/, sitecustomize.py, cctv_detection/ (the integration)
 set -u; HERE=$(cd "$(dirname "$0")" && pwd); OUT=$1; shift; mkdir -p "$OUT"
-IMAGE=${IMAGE:-ghcr.io/home-assistant/qemux86-64-homeassistant:2026.12.3}; TOOL=$(command -v podman || command -v docker)
+IMAGE=${IMAGE:-ghcr.io/home-assistant/qemux86-64-homeassistant:2026.12.3}; TOOL=${TOOL:-$(command -v podman || command -v docker)}
 one() {
   local story=$1
   local c; c=$(mktemp -d); mkdir -p "$c/custom_components" "$c/.storage" "$c/packages"
