@@ -3,7 +3,7 @@ broker, this app, one restart, "Add" on what Home Assistant found, and then a pe
 
   python install_check.py REPOSITORY IMAGE       REPOSITORY = address of the app repository, IMAGE = the image of the version to test
 REGISTRY_USER, REGISTRY_PASSWORD: a login for the image, while it is not public. The camera (an API and a stream) only exists on this machine: camera.py."""
-import asyncio, json, os, re, subprocess, sys, time
+import asyncio, json, os, re, socket, subprocess, sys, time
 import aiohttp
 
 REPO, IMAGE = sys.argv[1:3]
@@ -23,21 +23,43 @@ def fail(why):
     sys.exit(1)
 
 
+def console(*commands, wait=20):
+    """What the machine itself says: its text console (user root, no password)."""
+    with socket.socket(socket.AF_UNIX) as c:
+        c.connect("console.sock")
+        c.settimeout(1)
+        for x in ("", "root", "login", *commands):
+            c.sendall(x.encode() + b"\n")
+            end, out = time.time() + (wait if x in commands else 6), b""
+            while time.time() < end:
+                try:
+                    out += c.recv(65536)
+                except TimeoutError:
+                    pass
+            if x in commands:
+                print(re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", out.decode(errors="replace"))[-5000:], flush=True)
+
+
 class HA:
     def __init__(self, s):
         self.s, self.token, self.ws, self.n, self.refresh = s, None, None, 0, None
 
-    async def up(self, wait=900):
-        end = time.time() + wait
+    async def up(self, wait=600):
+        end, last, seen = time.time() + wait, None, ""
         while time.time() < end:
+            if seen != last:
+                last = seen
+                say("    ", seen)
             try:
                 async with self.s.get(f"{U}/api/onboarding", timeout=aiohttp.ClientTimeout(total=5)) as r:
+                    seen = f"{r.status} {r.headers.get('Content-Type')} {(await r.text())[:80]!r}"
                     if r.status in (200, 404) and "json" in r.headers.get("Content-Type", "") + ("json" if r.status == 404 else ""):
                         if r.status == 404 or isinstance(await r.json(), list):
                             return
-            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
-                pass
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as x:
+                seen = f"{type(x).__name__} {x}"[:120]
             await asyncio.sleep(5)
+        console("docker ps -a", "df -h /mnt/data; free -m; ip -4 addr show; cat /etc/resolv.conf", "docker logs --tail 40 hassio_supervisor", "docker logs --tail 15 homeassistant")
         fail("Home Assistant does not come up")
 
     async def post(self, path, data=None, form=False):
@@ -194,7 +216,7 @@ async def main():
 
 def machine(disk):
     code = next(p for p in ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_CODE.fd") if os.path.exists(p))
-    return subprocess.Popen(["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "7168", "-machine", "q35", "-display", "none", "-serial", "file:haos.log",
+    return subprocess.Popen(["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "7168", "-machine", "q35", "-display", "none", "-chardev", "socket,id=c,path=console.sock,server=on,wait=off,logfile=haos.log", "-serial", "chardev:c",
         "-drive", f"if=pflash,format=raw,readonly=on,file={code}", "-drive", f"file={disk},if=virtio,cache=unsafe,discard=unmap",
         "-netdev", "user,id=n,hostfwd=tcp:127.0.0.1:8123-:8123", "-device", "virtio-net-pci,netdev=n"])
 
