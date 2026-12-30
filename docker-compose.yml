@@ -1,0 +1,20 @@
+# On any Linux machine with an Intel processor, for a Home Assistant without apps (add-ons) or on another machine.
+services:
+  detection:
+    image: ghcr.io/mayerwin/ha-reolink-better-detection:latest
+    # build: {context: ., dockerfile: detection/Dockerfile}   # or make the image yourself
+    container_name: camera-detection
+    restart: unless-stopped
+    network_mode: host
+    stop_grace_period: 40s    # gives the cameras' own sirens back before it ends
+    env_file: .env
+    devices:                  # take out the lines of what this machine does not have
+      - /dev/accel/accel0:/dev/accel/accel0   # NPU
+      - /dev/dri:/dev/dri                     # graphics chip
+    volumes:
+      - ./data:/data
+      # - /path/to/homeassistant:/homeassistant   # Home Assistant's settings folder, if it is on this machine: installs the integration there by itself
+    shm_size: 512m            # 4K pictures for the face search, about 120 MB per camera with "4K all the time"
+    mem_limit: 3g
+    logging:
+      options: { max-size: "5m", max-file: "2" }

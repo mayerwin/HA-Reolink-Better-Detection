@@ -1,0 +1,68 @@
+# A new version (branch "next" and a tag v*): build the image, try it, install it in a real Home Assistant OS as a new person would, and only then make it the
+# one that everybody gets (branch "main", which the app store reads, "latest", and a release).
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version: {description: "Only the installation test, for this version", required: true}
+env:
+  IMAGE: ghcr.io/mayerwin/ha-reolink-better-detection
+jobs:
+  image:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions: {contents: read, packages: write}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          grep "^version: \"${GITHUB_REF_NAME#v}\"$" addon/config.yaml
+      - uses: docker/login-action@v3
+        with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
+      - run: docker build -t $IMAGE:${GITHUB_REF_NAME#v} -f detection/Dockerfile .
+      - run: docker run --rm --network none -v "$PWD:/repo:ro" -e DEVICE=CPU $IMAGE:${GITHUB_REF_NAME#v} python3 /repo/detection/tests/image_check.py 150
+      - run: docker push $IMAGE:${GITHUB_REF_NAME#v}
+  installation:
+    needs: image
+    if: always() && (needs.image.result == 'success' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions: {contents: read, packages: read}
+    env: {HAOS: "18.5"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
+      - run: |
+          V="${{ inputs.version }}"; echo "V=${V:-${GITHUB_REF_NAME#v}}" >> $GITHUB_ENV
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q; sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils ovmf ffmpeg xz-utils; pip install -q aiohttp
+      - name: Home Assistant OS and the camera
+        run: |
+          (curl -fsSL https://github.com/home-assistant/operating-system/releases/download/$HAOS/haos_ova-$HAOS.qcow2.xz | xz -d > haos.qcow2 && qemu-img resize haos.qcow2 40G) & A=$!
+          docker run --rm -v "$PWD:/w" -w /w --user root $IMAGE:$V python3 ha-tests/haos/camera.py film film.mp4; wait $A
+          docker run -d --network host -e MTX_RTSPADDRESS=:554 -e MTX_RTSPTRANSPORTS=tcp docker.io/bluenviron/mediamtx:1
+          sudo nohup python3 ha-tests/haos/camera.py api > camera.log 2>&1 &
+          sleep 3; nohup ffmpeg -v error -re -stream_loop -1 -i film.mp4 -c copy -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:554/Preview_01_sub > ffmpeg.log 2>&1 &
+          sleep 5; ffprobe -v error -rtsp_transport tcp -show_entries stream=codec_name,width rtsp://test:test@127.0.0.1:554/Preview_01_sub
+      - run: python3 ha-tests/haos/install_check.py https://github.com/${{ github.repository }}#next $IMAGE:$V
+        env: {REGISTRY_USER: "${{ github.actor }}", REGISTRY_PASSWORD: "${{ secrets.GITHUB_TOKEN }}"}
+      - if: failure()
+        run: tail -5 camera.log ffmpeg.log; tail -40 haos.log | tr -cd '[:print:]\n'
+  everybody:
+    needs: installation
+    if: always() && github.event_name == 'push' && needs.installation.result == 'success'
+    runs-on: ubuntu-latest
+    permissions: {contents: write, packages: write}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: docker/login-action@v3
+        with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
+      - run: |
+          docker buildx imagetools create -t $IMAGE:latest $IMAGE:${GITHUB_REF_NAME#v}
+          git push origin HEAD:refs/heads/main
+          awk '/^## /{n++} n==1 && !/^## /' addon/CHANGELOG.md > notes.md
+          gh release create $GITHUB_REF_NAME --title "$GITHUB_REF_NAME" --notes-file notes.md
+        env: {GH_TOKEN: "${{ github.token }}"}

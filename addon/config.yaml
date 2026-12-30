@@ -1,0 +1,43 @@
+# https://developers.home-assistant.io/docs/apps/configuration
+name: Better detection for Reolink cameras
+version: "0.1.0"
+slug: ha_reolink_better_detection
+description: Finds people and vehicles on Reolink cameras, on this machine, and tells Home Assistant within a third of a second
+url: https://github.com/mayerwin/HA-Reolink-Better-Detection
+image: ghcr.io/mayerwin/ha-reolink-better-detection
+arch: [amd64]
+stage: experimental
+init: false
+startup: services
+homeassistant_api: true   # only for the notice "restart Home Assistant once"
+map:
+  - type: homeassistant_config   # installs its integration in custom_components
+    read_only: false
+  - type: app_config   # the settings of the house and the face models, where people can reach them
+    read_only: false
+services: ["mqtt:want"]
+devices:
+  - /dev/accel/accel0
+video: true
+timeout: 40
+backup_exclude: ["snaps/*", "npu-cache/*", "pictures/*"]
+options:
+  cameras: []
+  vehicles: []
+  faces: []
+  reolink_user: ""
+  reolink_password: ""
+  sirens: false
+  device: AUTO
+schema:
+  cameras: [str]
+  vehicles: [str]
+  faces: [str]
+  reolink_user: str
+  reolink_password: password
+  sirens: bool
+  device: list(AUTO|NPU|GPU|CPU)
+  mqtt_host: str?
+  mqtt_port: port?
+  mqtt_user: str?
+  mqtt_password: password?

@@ -1,0 +1,22 @@
+name: Something is wrong, or works well
+description: False alarms, missed people, installation, or simply "it works on this machine"
+body:
+  - type: input
+    attributes: {label: Version of the app, placeholder: "0.1.0"}
+    validations: {required: true}
+  - type: input
+    attributes: {label: Camera and recorder models, placeholder: "RLC-810A, RLN8-410"}
+    validations: {required: true}
+  - type: input
+    attributes: {label: "Processor, and what the detection runs on", placeholder: "Intel N100, graphics chip"}
+    validations: {required: true}
+  - type: textarea
+    attributes:
+      label: What happened, and what did you expect?
+      description: This page is public. Please do not add pictures of people or of your home that you would not show to everybody.
+    validations: {required: true}
+  - type: textarea
+    attributes:
+      label: Log of the app
+      description: "Settings → Apps → Better detection for Reolink cameras → Log. Passwords are never written there; addresses of your cameras may be."
+      render: text

@@ -1,0 +1,30 @@
+{
+  "domain": "cctv_detection",
+  "name": "Camera detection",
+  "after_dependencies": [
+    "reolink",
+    "mobile_app"
+  ],
+  "codeowners": [
+    "@mayerwin"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "http",
+    "frontend",
+    "panel_custom",
+    "mqtt",
+    "ffmpeg",
+    "logbook",
+    "persistent_notification"
+  ],
+  "documentation": "https://github.com/mayerwin/HA-Reolink-Better-Detection",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "mqtt": [
+    "cctv-trigger/house"
+  ],
+  "single_config_entry": true,
+  "version": "2.0.0",
+  "issue_tracker": "https://github.com/mayerwin/HA-Reolink-Better-Detection/issues"
+}

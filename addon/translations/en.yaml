@@ -1,0 +1,9 @@
+configuration:
+  cameras: {name: Cameras, description: "Address of the recorder (all its cameras are taken), or of each camera."}
+  vehicles: {name: Vehicles on, description: "Names of the cameras where driving vehicles count too, as the log prints them on the first start. Can be filled in later: save and restart the app"}
+  faces: {name: Faces on, description: "Names of the cameras where to look for faces; needs the face models, see the documentation. Can be filled in later"}
+  reolink_user: {name: Camera user}
+  reolink_password: {name: Camera password}
+  sirens: {name: Take care of the cameras' own sirens, description: "Quiet while this detection decides, given back when it fails. Needs the integration."}
+  device: {name: Runs on, description: "AUTO takes the NPU, else the graphics chip, else the processor"}
+  mqtt_host: {name: MQTT broker, description: "Only if it is not Home Assistant's own"}

@@ -1,0 +1,21 @@
+name: Tests
+on: [push, pull_request]
+jobs:
+  detection:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install -r detection/requirements.txt
+      - run: python detection/tests/any_house_check.py
+      - run: python detection/tests/failsafe_check.py
+      - run: python detection/tests/names_check.py
+      - run: python detection/tests/companion_check.py
+      - run: HOUSE=example python detection/house.py
+  home-assistant:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker pull -q ghcr.io/home-assistant/qemux86-64-homeassistant:2026.12.3
+      - run: cp -r custom_components/cctv_detection ha-tests/ && SPEED=6 bash ha-tests/run.sh "$PWD/out" other_house discovered phones after_restart; cat out/*.log | grep -E "^(ok|FAIL|STORY)"; [ "$(cat out/*.log | grep -c '^STORY DONE')" = 4 ]

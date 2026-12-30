@@ -1,0 +1,1 @@
+{"domain": "probe", "name": "Probe", "version": "1.0.0", "dependencies": [], "after_dependencies": ["mqtt", "cctv_detection"], "codeowners": [], "documentation": "https://example.com", "iot_class": "local_push"}
