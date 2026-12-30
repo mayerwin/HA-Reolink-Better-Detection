@@ -8,7 +8,7 @@ import aiohttp
 
 REPO, IMAGE = sys.argv[1:3]
 HERE = os.path.dirname(os.path.abspath(__file__))
-U = "http://127.0.0.1:8123"
+U = "http://127.0.0.1:8123"  # port 80 of the virtual machine: a new Home Assistant OS listens there
 HOST = "10.0.2.2"  # this machine, seen from the virtual one
 SLUG = "ha_reolink_better_detection"
 t0 = time.time()
@@ -28,7 +28,7 @@ def console(*commands, wait=20):
     with socket.socket(socket.AF_UNIX) as c:
         c.connect("console.sock")
         c.settimeout(1)
-        for x in ("", "root", "login", *commands):
+        for x in ("", "root", *commands):
             c.sendall(x.encode() + b"\n")
             end, out = time.time() + (wait if x in commands else 6), b""
             while time.time() < end:
@@ -218,7 +218,7 @@ def machine(disk):
     code = next(p for p in ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_CODE.fd") if os.path.exists(p))
     return subprocess.Popen(["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "7168", "-machine", "q35", "-display", "none", "-chardev", "socket,id=c,path=console.sock,server=on,wait=off,logfile=haos.log", "-serial", "chardev:c",
         "-drive", f"if=pflash,format=raw,readonly=on,file={code}", "-drive", f"file={disk},if=virtio,cache=unsafe,discard=unmap",
-        "-netdev", "user,id=n,hostfwd=tcp:127.0.0.1:8123-:8123", "-device", "virtio-net-pci,netdev=n"])
+        "-netdev", "user,id=n,hostfwd=tcp:127.0.0.1:8123-:80", "-device", "virtio-net-pci,netdev=n"])
 
 
 if __name__ == "__main__":
