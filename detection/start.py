@@ -88,10 +88,12 @@ def main():
         os.makedirs(p, exist_ok=True)
     first_time(e)
     subprocess.run([sys.executable, f"{HERE}/house.py"], env=e, check=True)
+    if os.path.exists("/proc/cpuinfo") and "avx2" not in open("/proc/cpuinfo").read():
+        log("this processor has no AVX2: without an NPU or a graphics chip one picture takes seconds, and the cameras' own detection stays in charge. Is this a virtual machine? Then set its processor type to 'host'")
     stop, running = threading.Event(), {}
 
     def keep(name, env):
-        wait = 1
+        wait, simpler = 1, ["AVX2", "SSE41"]
         while not stop.is_set():
             t = time.monotonic()
             running[name] = p = subprocess.Popen([sys.executable, f"{HERE}/{name}.py"], env=env, cwd=HERE)
@@ -100,6 +102,9 @@ def main():
                 return
             wait = 1 if time.monotonic() - t > 60 else min(60, wait * 2)
             log(name, "ended with", code, "- again in", wait, "s")
+            if code == -signal.SIGILL and simpler:  # some virtual machines name instructions that they do not have
+                env = {**env, "ONEDNN_MAX_CPU_ISA": simpler.pop(0)}
+                log("the processor refused an instruction: from now on only", env["ONEDNN_MAX_CPU_ISA"])
             stop.wait(wait)
 
     def end(*_):

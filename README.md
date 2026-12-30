@@ -54,7 +54,7 @@ If it ever stops, **the cameras' own detection takes over by itself**.
 
 ## Install
 
-You need Home Assistant 2026.12 or newer with the **Reolink** integration, an MQTT broker (the Mosquitto app is fine), and a 64-bit Intel machine. It is quickest with an NPU (Core Ultra) or a graphics chip; the processor alone is enough for a few cameras. Battery cameras have no permanent stream and do not work.
+You need Home Assistant 2026.12 or newer with the **Reolink** integration, an MQTT broker (the Mosquitto app is fine), and a 64-bit Intel machine. It is quickest with an NPU (Core Ultra) or a graphics chip; the processor alone is enough for a few cameras if it has AVX2 (if Home Assistant runs in a virtual machine, set its processor type to *host*). Battery cameras have no permanent stream and do not work.
 
 ### Home Assistant OS: one app, nothing else
 

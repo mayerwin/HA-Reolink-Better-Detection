@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cpu: ${{ fromJSON(inputs.cpus || '["host", "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+aes"]') }}   # the second one: an old or a plain virtual processor
+        cpu: ${{ fromJSON(inputs.cpus || '["host"]') }}   # GitHub has several kinds; more entries like "host,model-id=b" = more machines
     env: {HAOS: "18.4", CPU_TYPE: "${{ matrix.cpu }}"}
     steps:
       - uses: actions/checkout@v4
