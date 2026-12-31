@@ -6,6 +6,7 @@ set -u; HERE=$(cd "$(dirname "$0")" && pwd); OUT=$1; shift; mkdir -p "$OUT"
 IMAGE=${IMAGE:-ghcr.io/home-assistant/qemux86-64-homeassistant:2026.12.3}; TOOL=${TOOL:-$(command -v podman || command -v docker)}
 one() {
   local story=$1
+  local speed=${SPEED:-12}; [ $story = chosen ] && speed=1  # logs in: the tokens go by the real clock
   local c; c=$(mktemp -d); mkdir -p "$c/custom_components" "$c/.storage" "$c/packages"
   cp -r "$HERE/probe" "$HERE/cctv_detection" "$c/custom_components/"
   cat > "$c/configuration.yaml" <<Y
@@ -27,7 +28,7 @@ Y
   elif [ $story = phones ]; then printf 'cctv_detection: {phones: [notify.mobile_app_a, notify.mobile_app_b], kinds: [person], quiet: {entity: input_select.house_mode, states: ["off", night]}}\n' > "$c/packages/new.yaml"
   else printf '%s\ncctv_detection: {wanted: input_boolean.own_detection_wanted, alert: [script.tell_everybody], watcher: true, fallback: {%s}}\n' "$wanted" "$(for x in ${cams//,/ }; do printf '%s: binary_sensor.%s_person, ' $x $x; done | sed 's/, $//')" > "$c/packages/new.yaml"; fi
   [ $story = after_restart ] && echo '{"version": 1, "minor_version": 1, "key": "cctv_detection.failsafe", "data": {"open": ["1 Jan 12:00 all cameras"], "reported": ["Alley"], "guardian": false}}' > "$c/.storage/cctv_detection.failsafe"
-  timeout 170 "$TOOL" run --rm --pull=never --network none -m 1100m --cpus 1.5 -e SPEED=${SPEED:-12} -e STORY=$story -e CAMS=$cams -e PYTHONPATH=/site -v "$HERE:/site:ro,z" -v "$c:/config:Z" -v "$OUT:/out:z" --entrypoint python3 "$IMAGE" -m homeassistant -c /config --skip-pip > "$OUT/$story.log" 2>&1
+  timeout 170 "$TOOL" run --rm --pull=never --network none -m 1100m --cpus 1.5 -e SPEED=$speed -e STORY=$story -e CAMS=$cams -e PYTHONPATH=/site -v "$HERE:/site:ro,z" -v "$c:/config:Z" -v "$OUT:/out:z" --entrypoint python3 "$IMAGE" -m homeassistant -c /config --skip-pip > "$OUT/$story.log" 2>&1
   echo "$story: exit $?"; "$TOOL" unshare rm -rf "$c" 2>/dev/null || rm -rf "$c"
 }
 for s in "$@"; do one "$s" & done; wait
