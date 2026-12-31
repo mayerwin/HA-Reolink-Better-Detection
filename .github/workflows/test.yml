@@ -18,4 +18,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker pull -q ghcr.io/home-assistant/qemux86-64-homeassistant:2026.12.3
-      - run: cp -r custom_components/cctv_detection ha-tests/ && TOOL=docker SPEED=6 bash ha-tests/run.sh "$PWD/out" other_house discovered phones after_restart; cat out/*.log | grep -E "^(ok|FAIL|STORY)"; [ "$(cat out/*.log | grep -c '^STORY DONE')" = 4 ] || { tail -n 15 out/*.log; exit 1; }
+      - run: cp -r custom_components/cctv_detection ha-tests/ && TOOL=docker SPEED=6 bash ha-tests/run.sh "$PWD/out" other_house discovered phones chosen after_restart; cat out/*.log | grep -E "^(ok|FAIL|STORY)"; [ "$(cat out/*.log | grep -c '^STORY DONE')" = 5 ] || { tail -n 15 out/*.log; exit 1; }

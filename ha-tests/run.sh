@@ -23,7 +23,7 @@ Y
  "pref_disable_new_entities": false, "pref_disable_polling": false, "source": "user", "unique_id": null, "disabled_by": null, "created_at": "2026-01-01T00:00:00+00:00", "modified_at": "2026-01-01T00:00:00+00:00", "discovery_keys": {}, "subentries": []}]}}
 Y
   local wanted='input_boolean: {own_detection_wanted: {initial: true}}' cams=driveway,porch,garden,terrace,backyard,workshop,alley
-  if [ $story = other_house ] || [ $story = discovered ]; then cams=frontdoor,barn
+  if [ $story = other_house ] || [ $story = discovered ] || [ $story = chosen ]; then cams=frontdoor,barn
   elif [ $story = phones ]; then printf 'cctv_detection: {phones: [notify.mobile_app_a, notify.mobile_app_b], kinds: [person], quiet: {entity: input_select.house_mode, states: ["off", night]}}\n' > "$c/packages/new.yaml"
   else printf '%s\ncctv_detection: {wanted: input_boolean.own_detection_wanted, alert: [script.tell_everybody], watcher: true, fallback: {%s}}\n' "$wanted" "$(for x in ${cams//,/ }; do printf '%s: binary_sensor.%s_person, ' $x $x; done | sed 's/, $//')" > "$c/packages/new.yaml"; fi
   [ $story = after_restart ] && echo '{"version": 1, "minor_version": 1, "key": "cctv_detection.failsafe", "data": {"open": ["1 Jan 12:00 all cameras"], "reported": ["Alley"], "guardian": false}}' > "$c/.storage/cctv_detection.failsafe"

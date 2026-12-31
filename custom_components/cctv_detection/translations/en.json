@@ -2,11 +2,11 @@
   "config": {
     "flow_title": "{name}",
     "step": {"user": {"title": "Camera detection", "description": "The cameras come from the detection by themselves, over MQTT. Here you only choose who gets messages. A tap on a message shows the recording.",
-      "data": {"phones": "Phones that get a message for every visit", "kinds": "Messages for", "quiet_entity": "Quiet while this entity ...", "quiet_states": "... has one of these states (with commas)"}}},
+      "data": {"phones": "Phones that get a message for every visit", "kinds": "Messages for", "group": "Stack the messages of all visits in one group", "quiet_entity": "Quiet while this entity ...", "quiet_states": "... has one of these states (with commas)"}}},
     "abort": {"single_instance_allowed": "Already set up.", "mqtt_missing": "Set up the MQTT integration first.", "not_ours": "Not a list of cameras."}
   },
   "options": {
-    "step": {"init": {"title": "Camera detection", "data": {"phones": "Phones that get a message for every visit", "kinds": "Messages for", "quiet_entity": "Quiet while this entity ...", "quiet_states": "... has one of these states (with commas)"}}},
+    "step": {"init": {"title": "Camera detection", "data": {"phones": "Phones that get a message for every visit", "kinds": "Messages for", "group": "Stack the messages of all visits in one group", "quiet_entity": "Quiet while this entity ...", "quiet_states": "... has one of these states (with commas)"}}},
     "abort": {"yaml": "This is set in the YAML configuration (cctv_detection:)."}
   },
   "entity": {

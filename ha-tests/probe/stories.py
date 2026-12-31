@@ -83,9 +83,14 @@ async def phones(h):
     h.check("nobody known: nothing is sent", len(said()) == 4)
     h.pub("driveway/who", {"who": "Sam", "id": e["id"]}); await asyncio.sleep(2)
     h.check("then the name", len(said()) == 6 and said()[4][0] == "Sam · Driveway", said())
-    h.hass.bus.async_fire("mobile_app_notification_cleared", {"tag": f"cctv-{e['id']}"}); await asyncio.sleep(1)
-    n = len(said()); h.pub("driveway/who", {"who": "Sam, Alex", "id": e["id"]}); await asyncio.sleep(2)
-    h.check("swiped away on one phone: gone on both, and it stays away", said()[n - 1][1] == "clear_notification" and len(said()) == n == 8, said()[6:])
+    h.check("each phone its own, every visit by itself", [x[0] for x in h.sent[:2]] == ["mobile_app_a", "mobile_app_b"] and all(x[1]["phone"] == f"notify.{x[0]}" and x[1]["group"] == x[1]["tag"] == f"cctv-{e['id']}"
+        and x[1]["clickAction"] == f"/camera-visit/cctv-{e['id']}?phone=notify.{x[0]}" for x in h.sent[:2]), h.sent[:2])
+    h.hass.bus.async_fire("mobile_app_notification_cleared", {"tag": f"cctv-{e['id']}", "phone": "notify.mobile_app_a"}); await asyncio.sleep(1)
+    h.check("swiped away on one phone: only that one is told", len(said()) == 7 and said()[6][1] == "clear_notification" and h.sent[-1][0] == "mobile_app_a", said()[6:])
+    h.pub("driveway/who", {"who": "Sam, Alex", "id": e["id"]}); await asyncio.sleep(2)
+    h.check("  it stays away there, the other phone gets the next step", len(said()) == 8 and said()[7][0] == "Sam, Alex · Driveway" and h.sent[-1][0] == "mobile_app_b", said()[6:])
+    h.hass.bus.async_fire("cctv_message_tapped", {"tag": f"cctv-{e['id']}"}); await asyncio.sleep(1)
+    h.check("a message that does not say its phone: also gone on the other", len(said()) == 9 and h.sent[-1][0] == "mobile_app_b", said()[7:])
     e = visit(2, "alley", n=2); await asyncio.sleep(1); h.check("two people", said()[-1][0] == "2 people · Alley", said()[-1])
     n = len(said()); await asyncio.sleep(8); h.check("no picture came: the text stays, nothing more", len(said()) == n)
     n = len(said()); visit(3, "alley", "vehicle"); await asyncio.sleep(1); h.check("kinds: vehicles were not chosen", len(said()) == n)
@@ -171,3 +176,50 @@ async def discovered(h):
     h.check("its cameras are there", list(hass.data["cctv_detection"]["failsafe"].cams) == ["frontdoor", "barn"])
     h.pub("house", {"cameras": [{"name": c, "wide": False, "small": [640, 360], "vehicles": False, "faces": False} for c in ("frontdoor", "barn", "attic")]}, True); await asyncio.sleep(4)
     h.check("not offered again when a camera is added", not mine() and len(hass.config_entries.async_entries("cctv_detection")) == 1, mine())
+
+
+async def chosen(h):
+    """New code only: the phones and the stacking chosen in the panel, without a new start; the page of a visit for somebody who is no administrator."""
+    from datetime import timedelta
+    import aiohttp
+    hass, base = h.hass, "http://127.0.0.1:8123/api/cctv_detection/"
+    flow = await hass.config_entries.flow.async_init("cctv_detection", context={"source": "user"})
+    await hass.config_entries.flow.async_configure(flow["flow_id"], {"phones": [], "kinds": ["person"]})
+    await hass.async_block_till_done(); await asyncio.sleep(3); await h.up()
+    entry, first = hass.config_entries.async_entries("cctv_detection")[0], hass.data["cctv_detection"]["failsafe"]
+    async def token(group):
+        u = await hass.auth.async_create_user(group, group_ids=[group])
+        return hass.auth.async_create_access_token(await hass.auth.async_create_refresh_token(u, client_id="http://test", access_token_expiration=timedelta(minutes=30)))
+    boss, guest = await token("system-admin"), await token("system-users")
+    def visit(i):
+        e = {"id": f"frontdoor-{int(time.time())}-person{i}", "cam": "frontdoor", "kind": "person", "t": round(time.time(), 2), "score": .9, "boxes": [[.1, .1, .2, .5]], "sent": time.time()}
+        h.pub("event", e); return e
+    async with aiohttp.ClientSession() as web:
+        async def ask(who, path, body=None):
+            async with web.request("GET" if body is None else "POST", base + path, headers={"Authorization": f"Bearer {who}"}, json=body) as r:
+                return r.status, await r.json() if r.content_type == "application/json" else None
+        c, d = await ask(guest, "house"); h.check("nobody chosen yet", c == 200 and d["phones"] == [] and d["group"] is False and d["yaml"] == [], d)
+        visit(1); await asyncio.sleep(1); h.check("nobody chosen: nothing is sent", not h.sent)
+        c, _ = await ask(guest, "messages/settings", {"phones": ["notify.mobile_app_a"]}); h.check("only administrators choose", c == 401 and entry.options["phones"] == [], c)
+        c, _ = await ask(boss, "messages/settings", {"phones": ["notify.something_else"]}); h.check("only phones", c == 400 and entry.options["phones"] == [], c)
+        c, _ = await ask(boss, "messages/settings", {"phones": ["notify.mobile_app_b", "notify.mobile_app_a"]}); await asyncio.sleep(1)
+        h.check("two phones chosen", c == 200 and entry.options["phones"] == ["notify.mobile_app_a", "notify.mobile_app_b"] and entry.options["kinds"] == ["person"], entry.options)
+        h.check("without a new start", hass.data["cctv_detection"]["failsafe"] is first)
+        e = visit(2); await asyncio.sleep(1); h.check("both get it", [x[0] for x in h.sent] == ["mobile_app_a", "mobile_app_b"], h.sent)
+        heard = []; hass.bus.async_listen("cctv_message_tapped", lambda x: heard.append(x.data))
+        c, _ = await ask(guest, "messages/tapped", {"tag": f"cctv-{e['id']}", "phone": "notify.mobile_app_b"}); await asyncio.sleep(1)
+        h.check("opened by somebody without rights: removed on that phone", c == 200 and heard == [{"tag": f"cctv-{e['id']}", "phone": "notify.mobile_app_b"}] and len(h.sent) == 3 and h.sent[-1][0] == "mobile_app_b" and h.sent[-1][2] == "clear_notification", [c, heard, h.sent[2:]])
+        c, _ = await ask(guest, "messages/tapped", {"tag": "<x>"}); h.check("rubbish is refused", c == 400 and len(heard) == 1, c)
+        codes = [(await ask(guest, p))[0] for p in ("faces", "area/frontdoor", "face/x")]; h.check("faces and areas stay for administrators", codes == [401] * 3, codes)
+        codes = [(await ask(guest, p))[0] for p in ("live/nobody", "clip/nobody?from=1&to=9", "ask/nothing")]; h.check("the page of a visit does not", codes == [404] * 3, codes)
+        c, _ = await ask(boss, "messages/settings", {"group": True}); visit(3); await asyncio.sleep(1)
+        h.check("one stack", c == 200 and [x[1]["group"] for x in h.sent[3:]] == ["cctv", "cctv"], h.sent[3:])
+        panels = hass.data["frontend_panels"]; a, b = panels["camera-detection"], panels["camera-visit"]
+        h.check("the panel for administrators, the visit for everybody and not in the sidebar", a.require_admin and not b.require_admin and a.sidebar_title and not b.sidebar_title)
+        word = []; h.b.heard.append(lambda t, p: word.append(p) if t.endswith("/reolink-messages/set") else None)
+        c, _ = await ask(boss, "messages/settings", {"phones": []}); await asyncio.sleep(1)
+        h.check("the last phone taken off: Reolink's own come again", c == 200 and [x if isinstance(x, str) else x.decode() for x in word] == ["ON"], word)
+        n = len(h.sent); visit(4); await asyncio.sleep(1); h.check("and nothing of ours", len(h.sent) == n)
+        async with web.get("http://127.0.0.1:8123/cctv_detection/panel") as r: h.check("the page itself", r.status == 200)
+    await hass.config_entries.async_reload(entry.entry_id); await asyncio.sleep(3)
+    h.check("loaded again: still two pages, choice kept", {"camera-detection", "camera-visit"} <= set(hass.data["frontend_panels"]) and entry.options["group"] is True and entry.state.value == "loaded", entry.options)

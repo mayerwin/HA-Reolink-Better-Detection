@@ -62,7 +62,7 @@ You need Home Assistant 2026.12 or newer with the **Reolink** integration, an MQ
 1. Press the blue button above, or go to **Settings → Apps → Store → Repositories** and add `https://github.com/mayerwin/HA-Reolink-Better-Detection`.
 2. Install **Better detection for Reolink cameras**, enter the address of your recorder (or of each camera) and a camera login, and start it.
 3. It puts its integration in place and asks you to **restart Home Assistant once**.
-4. Home Assistant then shows **Camera detection** under *Settings → Devices & services*. Press **Add** and choose the phones.
+4. Home Assistant then shows **Camera detection** under *Settings → Devices & services*. Press **Add** and choose the phones (later in its *Settings*).
 
 That is all: **Camera detection** is now in the sidebar. Updates of the app bring the matching integration along.
 

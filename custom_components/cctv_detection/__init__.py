@@ -45,6 +45,7 @@ from .store import Store
 
 _LOGGER = logging.getLogger(__name__)
 DOMAIN, BASE = "cctv_detection", "cctv-trigger"
+LIVE_OPTIONS = ("phones", "group", "kinds", "quiet")  # a change of these needs no new start
 CONFIG_SCHEMA = SCHEMA
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.SWITCH]
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -205,6 +206,10 @@ class _View(HomeAssistantView):
     def admin(self, request):
         if not request["hass_user"].is_admin:
             raise Unauthorized
+        return self.anyone(request)
+
+    def anyone(self, request):
+        """What the page behind a phone message needs (/camera-visit): for everybody with an account, like Home Assistant's own camera and recording pages."""
         if DOMAIN not in request.app["hass"].data:
             raise web.HTTPServiceUnavailable
         return request.app["hass"].data[DOMAIN]
@@ -214,7 +219,7 @@ class Live(_View):
     url, name = "/api/cctv_detection/live/{cam}", "api:cctv_detection:live"
 
     async def get(self, request, cam):
-        link = self.admin(request)["link"]
+        link = self.anyone(request)["link"]
         if cam not in link.cams:
             return web.Response(status=404)
         try:
@@ -229,15 +234,49 @@ class House(_View):
     url, name = "/api/cctv_detection/house", "api:cctv_detection:house"
 
     async def get(self, request):
-        d = self.admin(request)
-        return self.json({**d["box"].house, "entities": d["entities"](), "phones": d["phones"]})
+        d = self.anyone(request)
+        o = d["opts"]
+        return self.json({**d["box"].house, "entities": d["entities"](), "phones": o.get("phones") or [], "group": bool(o.get("group")), "yaml": [k for k in ("phones", "group") if k in d["entry"].data]})
+
+
+class Told(_View):
+    """The phone messages. POST tapped: somebody opened one (their own account may not send events to Home Assistant). POST settings {"phones"} or {"group"}: the panel."""
+    url, name = "/api/cctv_detection/messages/{what:tapped|settings}", "api:cctv_detection:messages"
+
+    async def post(self, request, what):
+        d, hass = self.anyone(request), request.app["hass"]
+        try:
+            b = await request.json()
+            if what == "tapped":
+                tag, phone = str(b["tag"]), str(b.get("phone") or "")
+                if not re.fullmatch(r"cctv-[A-Za-z0-9_-]{1,64}", tag) or not re.fullmatch(r"[a-z0-9_.]{0,100}", phone):
+                    raise ValueError
+                hass.bus.async_fire("cctv_message_tapped", {"tag": tag, **({"phone": phone} if phone else {})}, context=self.context(request))
+                return self.json({"ok": 1})
+            self.admin(request)
+            entry, new = d["entry"], {}
+            if "phones" in b:
+                new["phones"] = sorted(set(b["phones"]))
+                known = {*(f"notify.{n}" for n in hass.services.async_services_for_domain("notify") if n.startswith("mobile_app_")), *(d["opts"].get("phones") or [])}
+                if not known.issuperset(new["phones"]):
+                    raise ValueError
+            if "group" in b:
+                new["group"] = b["group"] is True
+        except (KeyError, ValueError, TypeError):
+            return self.json({"error": "not understood"}, status_code=400)
+        if fixed := [k for k in new if k in entry.data]:
+            return self.json({"error": f"{fixed[0]} is set in the YAML configuration"}, status_code=409)
+        hass.config_entries.async_update_entry(entry, options={**entry.options, **new})
+        if new.get("phones") == []:  # nobody gets ours any more: Reolink's own must not stay off (guardian.py)
+            await mqtt.async_publish(hass, f"{BASE}/reolink-messages/set", "ON", 1, True)
+        return self.json({"ok": 1})
 
 
 class Ask(_View):
     url, name = "/api/cctv_detection/ask/{what}", "api:cctv_detection:ask"
 
     async def get(self, request, what):
-        d = self.admin(request)
+        d = self.anyone(request)
         if what not in ("visits", "day", "picture"):
             return web.Response(status=404)
         kw = {"visit": request.query.get("visit", "")} if what == "picture" else {}
@@ -252,7 +291,7 @@ class Ask(_View):
             return self.json(r, status_code=404)
         if what == "visits":
             told = d["box"].receipts
-            if d["phones"] or any(x.get("phone") for x in told.values()):  # without any phone there is nothing to say about it
+            if d["opts"].get("phones") or any(x.get("phone") for x in told.values()):  # without any phone there is nothing to say about it
                 for e in r:
                     e["phone"] = told.get(e["id"])
         return self.json(r)
@@ -348,13 +387,13 @@ class Clip(_View):
     url, name = "/api/cctv_detection/clip/{cam}", "api:cctv_detection:clip"
 
     async def get(self, request, cam):
-        self.admin(request)
+        link = self.anyone(request)["link"]
         hass, q = request.app["hass"], request.query
         try:
             start, end = int(float(q["from"])), int(float(q["to"]))
         except (KeyError, ValueError):
             return web.Response(status=400)
-        if cam not in self.admin(request)["link"].cams or q.get("stream", "sub") not in ("sub", "main"):
+        if cam not in link.cams or q.get("stream", "sub") not in ("sub", "main"):
             return web.Response(status=404)
         end = min(end, start + LONGEST, int(time.time() - FRESH))
         if end - start < 2:
@@ -436,7 +475,7 @@ class Panel(HomeAssistantView):
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    for v in (House, Live, Ask, Faces, Add, Face, Clip, Painted, Panel):
+    for v in (House, Told, Live, Ask, Faces, Add, Face, Clip, Painted, Panel):
         hass.http.register_view(v())
     if DOMAIN in config:
         hass.async_create_task(hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_IMPORT}, data=config[DOMAIN] or {}))
@@ -460,10 +499,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         own = safe.entity_ids() if safe and not safe.shadow else {}
         return {**own, **{k: opts[k] for k in ("wanted", "in_charge", "mode", "mode_disarmed", "disarm", "at_once", "messages", "live") if opts.get(k)}}
 
-    hass.data[DOMAIN] = {"box": box, "link": link, "areas": areas, "failsafe": safe, "entities": entities, "phones": bool(opts.get("phones"))}
+    hass.data[DOMAIN] = {"box": box, "link": link, "areas": areas, "failsafe": safe, "entities": entities, "opts": opts, "entry": entry}
     await panel_custom.async_register_panel(
         hass, frontend_url_path="camera-detection", webcomponent_name="cctv-detection-panel", module_url=f"/cctv_detection/panel?v={page}",
         sidebar_title="Camera detection", sidebar_icon="mdi:cctv", require_admin=True, embed_iframe=False)
+    await panel_custom.async_register_panel(  # one visit, for everybody who gets the messages; not in the sidebar
+        hass, frontend_url_path="camera-visit", webcomponent_name="cctv-detection-panel", module_url=f"/cctv_detection/panel?v={page}", require_admin=False, embed_iframe=False)
 
     @callback
     def cameras():
@@ -475,10 +516,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         cameras()  # the ones of the last time; the detection says it again
         await safe.start()
-    if opts.get("phones"):
-        messages = Messages(hass, opts, lambda: safe is None or safe.wanted)
-        await messages.start()
-        entry.async_on_unload(messages.stop)
+    messages = Messages(hass, opts, lambda: safe is None or safe.wanted)
+    await messages.start()
+    entry.async_on_unload(messages.stop)
 
     @callback
     def visit(m):
@@ -492,10 +532,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             pass
 
     async def receipt(event):
-        """The phone confirms every step of a message (text, picture, name) with the message's tag."""
+        """The phone confirms every step of a message (text, picture, name) with the message's tag. Counted on the phone that is first."""
         tag = str(event.data.get("tag", ""))
         r = box.receipts.get(tag[5:]) if tag.startswith("cctv-") else None
-        if r is not None:
+        if r is not None and r.setdefault("by", event.data.get("phone")) == event.data.get("phone"):
             r.setdefault("phone", []).append(round(time.time(), 2))
             if len(r["phone"]) <= 3:
                 await box.do(box.store.meta, "receipts", json.dumps(box.receipts))
@@ -525,6 +565,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def changed(hass: HomeAssistant, entry: ConfigEntry):
+    d, new, rest = hass.data.get(DOMAIN), {**entry.options, **entry.data}, lambda o: {k: v for k, v in o.items() if k not in LIVE_OPTIONS}
+    if d and rest(d["opts"]) == rest(new):
+        d["opts"].clear()
+        d["opts"].update(new)  # the same dictionary that messages.py and failsafe.py read
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
@@ -537,6 +582,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if d["failsafe"]:
         d["failsafe"].stop()
     frontend.async_remove_panel(hass, "camera-detection")
+    frontend.async_remove_panel(hass, "camera-visit")
     await d["box"].do(d["box"].store.close)
     del hass.data[DOMAIN]
     return True

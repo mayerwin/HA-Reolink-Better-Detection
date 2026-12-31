@@ -21,13 +21,14 @@ def form(hass, now):
     return vol.Schema({
         vol.Optional("phones", default=now.get("phones", [])): s.SelectSelector(s.SelectSelectorConfig(options=sorted({*phones, *now.get("phones", [])}), multiple=True)),
         vol.Optional("kinds", default=now.get("kinds", KINDS)): many(KINDS),
+        vol.Optional("group", default=now.get("group", False)): s.BooleanSelector(),
         vol.Optional("quiet_entity", description={"suggested_value": quiet.get("entity")}): s.EntitySelector(),
         vol.Optional("quiet_states", description={"suggested_value": ", ".join(quiet.get("states", []))}): s.TextSelector(),
     })
 
 
 def read(d):
-    out = {"phones": d.get("phones", []), "kinds": d.get("kinds", KINDS)}
+    out = {"phones": d.get("phones", []), "kinds": d.get("kinds", KINDS), "group": d.get("group", False)}
     states = [x.strip() for x in d.get("quiet_states", "").split(",") if x.strip()]
     if d.get("quiet_entity") and states:
         out["quiet"] = {"entity": d["quiet_entity"], "states": states}

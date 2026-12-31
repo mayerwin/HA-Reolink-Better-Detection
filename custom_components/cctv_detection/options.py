@@ -1,4 +1,4 @@
-"""The settings of the integration: from the page in Home Assistant (config_flow.py: phones, quiet), or all of them as `cctv_detection:` in the YAML configuration."""
+"""The settings of the integration: from the page in Home Assistant (config_flow.py: phones, group, quiet), or all of them as `cctv_detection:` in the YAML configuration."""
 import voluptuous as vol
 
 from homeassistant.helpers import config_validation as cv
@@ -11,7 +11,8 @@ OPTIONS = {
     vol.Optional("fallback"): {cv.string: cv.entity_id},  # camera -> its own person sensor, where the Reolink integration's is not the right one
     vol.Optional("alert"): [cv.service],  # who hears of failures: notify.* or a script that takes title, message, data. Default: the phones below
     vol.Optional("watcher"): cv.boolean,  # a second watcher (a watcher on another machine) visits guardian.py: tell when it does not come any more
-    vol.Optional("phones"): [cv.service],  # phone messages for visits: notify.mobile_app_*
+    vol.Optional("phones"): [cv.service],  # phone messages for visits: notify.mobile_app_*. Not in YAML = chosen in the panel, Settings; the same for "group"
+    vol.Optional("group"): cv.boolean,  # all messages stacked in one group on the phone. Default: every visit by itself
     vol.Optional("kinds"): [vol.In(["person", "vehicle"])],  # default: both
     vol.Optional("quiet"): {vol.Required("entity"): cv.entity_id, vol.Required("states"): [cv.string]},  # no messages for visits while it has one of these states
     # what the panel shows beside that, where the house has it

@@ -52,6 +52,8 @@ def stamp(k):
 
 DROPPED = collections.Counter()
 TEST_EVERY, STUCK_S = 20, 20
+LATE, GAP = 1.0, 4  # more to judge than the chip can do (heavy rain or fog in the infrared light of all cameras): leave out pictures older than LATE s while the queue
+# holds a newer one of that camera, but look at least every GAP s. Without this they waited 8 to 11 s in the queue, and the failsafe took over again and again.
 QUIET_DRIVE = 30  # seconds: one line per drive in drives.jsonl
 
 
@@ -154,7 +156,11 @@ class Camera:
         self.m["npu_ms"] += round((time.perf_counter() - t1) * 1000)
         return hit
 
-    def frame(self, t, img):
+    def skip(self, t, newest, now):
+        """Vehicle cameras never: their rules compare one second with the next."""
+        return now - t > LATE and newest > int(t) and self.cam not in core.VEH_CAMS and self.sec is not None and int(t) - self.sec < GAP
+
+    def frame(self, t, img, skip=False):
         self.m["frames"] += 1
         grey = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         g = cv2.resize(grey, (round(img.shape[1] * WAKE_H / img.shape[0]), WAKE_H), interpolation=cv2.INTER_AREA)
@@ -167,6 +173,9 @@ class Camera:
             self.m["awake"] += 1
         k = int(t)
         if k == self.sec:
+            return []
+        if skip:
+            self.m["skipped"] += 1
             return []
         self.sec, out, looked = k, [], False
         if self.cam in core.VEH_CAMS:
@@ -309,6 +318,7 @@ def main():
     areas.load(f"{DATA}/areas", log)
     app = App()
     cams, q = {c: Camera(c, app) for c in core.CAMS}, queue.Queue(maxsize=60)
+    newest = dict.fromkeys(core.CAMS, 0)  # the second of the newest picture in the queue
     ha = link.Link(list(cams), core.VEH_CAMS, log)
     app.fire, app.event, app.box, app.soon = ha.fire, ha.event, ha.box, ha.soon
     show = view.View(cams, ha.event, f"{DATA}/snaps", f"{DATA}/areas", log)
@@ -317,6 +327,7 @@ def main():
         ha.pic_at[cam] = time.monotonic()
         try:
             q.put_nowait((cam, t, img))
+            newest[cam] = int(t)
         except queue.Full:
             DROPPED[cam] += 1
         show.picture(cam, t, img)
@@ -338,7 +349,7 @@ def main():
         busy[0] = time.monotonic()
         try:
             cams[cam].m["wait_ms"] = max(cams[cam].m["wait_ms"], round((time.time() - t) * 1000))
-            cams[cam].frame(t, img)
+            cams[cam].frame(t, img, cams[cam].skip(t, newest[cam], time.time()))
             if time.time() - t < 5:  # an old picture from a jammed queue is no sign of life
                 ha.looked(cam)
             for c in test():

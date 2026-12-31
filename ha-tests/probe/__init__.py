@@ -16,6 +16,7 @@ class House:
         self.hass, self.b, self.out, self.t0 = hass, Broker(), [], None
         self.cams = os.environ.get("CAMS", ",".join(CAMS)).split(",")
         self.alive, self.online, self.bad = set(), False, []
+        self.sent = []  # (service, data, message) of every phone message
 
     def now(self):
         return round(time.time() - self.t0, 1) if self.t0 else -1
@@ -101,6 +102,8 @@ async def async_setup(hass, config):
         d = e.data
         if d["domain"] == "notify" or (d["domain"], d["service"]) == ("script", "tell_everybody"):
             s = d["service_data"]
+            if d["domain"] == "notify" and d["service"].startswith("mobile_app_"):
+                h.sent.append((d["service"], s.get("data") or {}, s.get("message")))
             h.rec("message", [s.get("title"), s.get("message"), (s.get("data") or {}).get("tag"), (s.get("data") or {}).get("image")])
         if (d["domain"], d["service"]) == ("logbook", "log"):
             h.rec("logbook", d["service_data"]["message"])

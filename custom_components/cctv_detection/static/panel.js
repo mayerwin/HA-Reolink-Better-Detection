@@ -1,8 +1,9 @@
 /* "Camera detection": Live, Visits, Faces, Settings, and one visit full screen (class Visit). Part of the cctv_detection component; everything comes from /api/cctv_detection/*. */
 const API = "/api/cctv_detection";
 /* which cameras there are: the detection says it (trigger/house.py). The last answer is remembered, so nothing waits for it */
-let CAMS = [], WIDE = new Set(), FACES = [], VEHICLES = [], PHONES, E = {}; // E: the entities this home has for "who decides", the alarm's mode and so on (options.py)
-const house = (d) => { E = d.entities ?? {}; PHONES = d.phones; VEHICLES = d.cameras.filter((c) => c.vehicles).map((c) => c.name); CAMS = d.cameras.map((c) => c.name); WIDE = new Set(d.cameras.filter((c) => c.wide).map((c) => c.name)); FACES = d.cameras.filter((c) => c.faces).map((c) => c.name); };
+let CAMS = [], WIDE = new Set(), FACES = [], VEHICLES = [], PHONES, GROUP, FIXED = [], E = {}; // E: the entities this home has for "who decides", the alarm's mode and so on (options.py)
+const OWN_PHONES = "input_text.cctv_message_phones", OWN_GROUP = "input_boolean.cctv_message_group"; // the helpers of a home that sends the messages by itself (then they count)
+const house = (d) => { E = d.entities ?? {}; PHONES = Array.isArray(d.phones) ? d.phones : undefined; GROUP = d.group; FIXED = d.yaml ?? []; VEHICLES = d.cameras.filter((c) => c.vehicles).map((c) => c.name); CAMS = d.cameras.map((c) => c.name); WIDE = new Set(d.cameras.filter((c) => c.wide).map((c) => c.name)); FACES = d.cameras.filter((c) => c.faces).map((c) => c.name); };
 try { house(JSON.parse(localStorage.getItem("cctv-house"))); } catch {}
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const two = (n) => String(n).padStart(2, "0");
@@ -326,29 +327,42 @@ class CctvDetectionPanel extends HTMLElement {
   }
   set hass(h) {
     this._hass = h;
+    if (this.left) return; // the page of one visit was closed, Home Assistant is about to show another one
     this.look();
     this.one?.update();
-    if (this.one && !this.main) return; // opened by a phone message: the rest of the page waits until the visit is closed
+    if ((this.one || location.pathname.startsWith("/camera-visit")) && !this.main) return; // opened by a phone message: the rest of the page waits until the visit is closed
     if (this.menu) this.menu.hass = h;
     if (!this.main) this.build();
-    this.charge();
-    this.always();
-    this.arming();
-    this.both();
+    this.bars();
   }
-  set route(r) { if (this._hass) this.look(); }
+  bars() { if (!this.main) return; this.charge(); this.always(); this.arming(); this.both(); this.phones(); }
+  set route(r) { if (this._hass && !this.left) this.look(); }
   set narrow(n) { this._narrow = n; if (this.menu) this.menu.narrow = n; }
-  connectedCallback() { if (this.main) this.show(this.tab); this._vis = () => { if (this.tab !== "live" || this.one || !this.main) return; if (document.hidden) this.run++; else this.show("live"); }; document.addEventListener("visibilitychange", this._vis); }
+  connectedCallback() { this.left = false; if (this.main) this.show(this.tab); this._vis = () => { if (this.tab !== "live" || this.one || !this.main) return; if (document.hidden) this.run++; else this.show("live"); }; document.addEventListener("visibilitychange", this._vis); }
   disconnectedCallback() { this.run++; document.removeEventListener("visibilitychange", this._vis); this.free(); this.one?.close(); this.one = null; }
   free() { this.urls.forEach((u) => URL.revokeObjectURL(u)); this.urls = []; }
 
   /* The address says which visit is open: /camera-detection/visit/<id>. A tapped phone message opens /camera-detection/message/cctv-<id>: tell Home Assistant first
      (it then removes the message). "Back" on the phone closes the visit. */
+  tapped(tag) {
+    const phone = new URLSearchParams(location.search).get("phone") ?? "", data = { tag, ...(phone ? { phone } : {}) };
+    (this._hass.user?.is_admin ? this._hass.callWS({ type: "fire_event", event_type: "cctv_message_tapped", event_data: data })
+      : this._hass.fetchWithAuth(`${API}/messages/tapped`, { method: "POST", body: JSON.stringify(data) })).catch(() => {});
+  }
   look() {
+    const only = location.pathname.match(/^\/camera-visit\/cctv-([\w-]+)$/)?.[1]; // /camera-visit/cctv-<id>: this one visit and nothing else, for everybody who gets the messages
+    if (only) {
+      if (only === this.one?.id || this.over === only) return;
+      this.guest = true; this.tapped(`cctv-${only}`); this.one?.close();
+      this.one = Visit.fits(only) ? new Visit(this, only, true) : null; if (!this.one) this.shut();
+      this.home().then(() => this.one?.update()).catch(() => {}); // for "Disarm" and the smooth live video
+      return;
+    }
+    if (this.guest) return;
     const [, kind, tag] = location.pathname.match(/^\/camera-detection\/(message|visit)\/([\w-]+)$/) ?? [];
     const id = tag?.replace(/^cctv-/, "");
     if (kind === "message") {
-      this._hass.callWS({ type: "fire_event", event_type: "cctv_message_tapped", event_data: { tag } }).catch(() => {});
+      this.tapped(tag);
       history.replaceState(null, "", "/camera-detection");
       history.pushState(null, "", `/camera-detection/visit/${id}`);
     }
@@ -356,10 +370,16 @@ class CctvDetectionPanel extends HTMLElement {
     this.one?.close();
     this.one = id && Visit.fits(id) ? new Visit(this, id, kind === "message") : null;
     if (this.main && this.tab === "live") this.one ? this.run++ : this.show("live"); // the live tiles rest behind an open visit
-    if (!this.one && !this.main && this._hass) { this.tab = id ? "visits" : this.tab; this.build(); this.charge(); this.always(); this.arming(); this.both(); }
+    if (!this.one && !this.main && this._hass) { this.tab = id ? "visits" : this.tab; this.build(); this.bars(); }
   }
   open(id) { history.pushState(null, "", `/camera-detection/visit/${id}`); this.look(); }
   shut() { // the cross in the corner
+    if (this.guest) {
+      this.over = this.one?.id; this.one?.close(); this.one = null; this.guest = false; this.left = true;
+      history.replaceState(null, "", this._hass.user?.is_admin ? "/camera-detection" : "/");
+      window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: true } }));
+      return;
+    }
     history.replaceState(null, "", "/camera-detection");
     if (!this.main) this.tab = "visits";
     this.look();
@@ -371,7 +391,7 @@ class CctvDetectionPanel extends HTMLElement {
     this.tabs = Object.fromEntries([["live", "Live"], ["visits", "Visits"], ["faces", "Faces"], ["setup", "Settings"]].map(([k, t]) => [k, el("button", { textContent: t, role: "tab", onclick: () => this.show(k) })]));
     this.main = el("main");
     this.shadowRoot.append(el("style", { textContent: CSS }), el("header", {}, this.menu, el("h1", { textContent: "Camera detection" }), ...Object.values(this.tabs)), this.main);
-    this.bar1 = el("div", { className: "charge" }); this.bar2 = el("div", { className: "charge" }); this.bar3 = el("div", { className: "charge" }); this.bar4 = el("div", { className: "charge" }); // in Settings
+    this.bar1 = el("div", { className: "charge" }); this.bar2 = el("div", { className: "charge" }); this.bar3 = el("div", { className: "charge" }); this.bar4 = el("div", { className: "charge" }); this.bar5 = el("div", { className: "charge" }); this.bar6 = el("div", { className: "charge" }); // in Settings
     this.show(this.tab);
   }
   async get(path) {
@@ -383,7 +403,7 @@ class CctvDetectionPanel extends HTMLElement {
   home() {
     this.homed ??= this.get("house").then((r) => r.json()).then((d) => {
       if (!d.cameras.length) throw new Error("The detection has not told yet which cameras there are.");
-      const was = CAMS.length; house(d); this.was = this.was3 = this.was4 = undefined; this.charge(); this.always(); this.arming(); this.both();
+      const was = CAMS.length; house(d); this.was = this.was3 = this.was4 = this.was5 = undefined; this.bars();
       try { localStorage.setItem("cctv-house", JSON.stringify(d)); } catch {}
       return was;
     }).catch((e) => { this.homed = null; if (!CAMS.length) throw e; });
@@ -429,7 +449,7 @@ class CctvDetectionPanel extends HTMLElement {
 
   /* ---------- Reolink's own notifications beside ours (switch.cctv_trigger_reolink_messages, from guardian.py) ---------- */
   both() {
-    const id = "switch.cctv_trigger_reolink_messages", s = this._hass.states[id], st = s?.state, a = s?.attributes ?? {}, none = E.messages ? this._hass.states[E.messages]?.state !== "on" : PHONES === false, who = this._hass.states[E.in_charge]?.state, key = JSON.stringify([st, a.push_quiet, a.push_failed, none, who]);
+    const id = "switch.cctv_trigger_reolink_messages", s = this._hass.states[id], st = s?.state, a = s?.attributes ?? {}, none = this.chosen()?.length === 0 || (E.messages ? this._hass.states[E.messages]?.state !== "on" : false), who = this._hass.states[E.in_charge]?.state, key = JSON.stringify([st, a.push_quiet, a.push_failed, none, who]);
     if (key === this.was4) return;
     this.was4 = key; this.bar4.hidden = !s;
     const on = st === "on", known = ["on", "off"].includes(st), b = (v, t) => el("button", { role: "radio", ariaChecked: String(known && on === v), disabled: !known || (!v && on && none), textContent: t, onclick: async (e) => {
@@ -439,10 +459,39 @@ class CctvDetectionPanel extends HTMLElement {
     } });
     const failed = a.push_failed ?? [], quiet = a.push_quiet ?? [], what = !VEHICLES.length ? "people" : VEHICLES.length === CAMS.length ? "people and vehicles" : `people (on ${VEHICLES.map(cap).join(" and ")} also vehicles)`;
     const text = !known ? "The detection does not answer. Reolink's notifications come." : failed.length ? `Could not be set on ${failed.map(cap).join(", ")} yet. It is tried again.`
-      : on ? `Reolink's app notifies you as well, so you can compare the two.${!none ? "" : E.messages ? " Ours are switched off at the moment." : " Choose a phone for our messages first, in Settings, Devices & services, Camera detection."}`
+      : on ? `Reolink's app notifies you as well, so you can compare the two.${!none ? "" : E.messages ? " Ours are switched off at the moment." : " Choose a phone for ours first, below."}`
       : none ? "Nobody is notified: Reolink's notifications are off, and so are ours."
       : `Reolink's notifications about ${what} are ${quiet.length === CAMS.length ? "off" : quiet.length ? `off on ${quiet.map(cap).join(", ")}` : who === "own trigger" ? "being turned off" : "still on: our detection is not in charge"}. If our detection or Home Assistant fails, they come back within about half a minute. This holds for every phone with the Reolink app.`;
-    this.bar4.replaceChildren(el("span", { textContent: "Phone messages" }), el("div", { className: "seg", role: "radiogroup", ariaLabel: "Phone messages" }, b(true, "Ours and Reolink's"), b(false, "Only ours")), el("span", { className: failed.length || !known || (!on && none) ? "bad" : "", textContent: text }));
+    this.bar4.replaceChildren(el("span", { textContent: "Reolink's notifications" }), el("div", { className: "seg", role: "radiogroup", ariaLabel: "Reolink's notifications" }, b(true, "Ours and Reolink's"), b(false, "Only ours")), el("span", { className: failed.length || !known || (!on && none) ? "bad" : "", textContent: text }));
+  }
+
+  /* ---------- which phones get our messages, and how they lie there. Kept by the integration; a home that sends the messages by itself has two helpers for it ---------- */
+  chosen() { const h = this._hass.states[OWN_PHONES]; return h ? h.state.split(",").map((x) => x.trim()).filter((x) => x.startsWith("mobile_app_")) : PHONES?.map((x) => x.replace(/^notify\./, "")); }
+  phones() {
+    const st = this._hass.states, now = this.chosen(), all = [...new Set([...Object.keys(this._hass.services?.notify ?? {}).filter((x) => x.startsWith("mobile_app_")), ...(now ?? [])])].sort();
+    const group = st[OWN_GROUP] ? st[OWN_GROUP].state === "on" : GROUP, key = JSON.stringify([now, all, group]);
+    if (key === this.was5) return;
+    this.was5 = key; this.bar5.hidden = !now; this.bar6.hidden = group === undefined;
+    const set = async (e, helper, own) => {
+      e.target.disabled = true;
+      try {
+        if (st[helper[2].entity_id]) await this._hass.callService(...helper);
+        else {
+          const r = await this._hass.fetchWithAuth(`${API}/messages/settings`, { method: "POST", body: JSON.stringify(own) });
+          if (!r.ok) throw new Error();
+          if (own.phones) PHONES = own.phones; else GROUP = own.group;
+        }
+      } catch { this.say("This could not be saved.", null, true); this.was5 = null; }
+      this.phones(); this.both();
+    };
+    const name = (x) => x.slice(11).split("_").map(cap).join(" "), yaml = (k) => FIXED.includes(k) && !st[OWN_PHONES];
+    const b = (x) => { const on = now.includes(x), next = on ? now.filter((y) => y !== x) : [...now, x].sort();
+      return el("button", { role: "switch", ariaChecked: String(on), disabled: yaml("phones"), textContent: `${name(x)}: ${on ? "on" : "off"}`, onclick: (e) => set(e, ["input_text", "set_value", { entity_id: OWN_PHONES, value: next.join(", ") }], { phones: next.map((y) => `notify.${y}`) }) }); };
+    if (now) this.bar5.replaceChildren(el("span", { textContent: "Who gets our messages" }), el("div", { className: "seg on2" }, ...all.map(b)), el("span", { className: now.length ? "" : "bad",
+      textContent: !all.length ? "Home Assistant's app has to be set up on a phone first." : `${now.length ? "" : "Nobody gets our messages at the moment. "}Every phone with Home Assistant's app is listed. What is swiped away on one phone stays on the others.${yaml("phones") ? " Set in the YAML configuration." : ""}` }));
+    const g = (v, t) => el("button", { role: "radio", ariaChecked: String(group === v), disabled: yaml("group"), textContent: t, onclick: (e) => { if (group !== v) set(e, ["input_boolean", v ? "turn_on" : "turn_off", { entity_id: OWN_GROUP }], { group: v }); } });
+    this.bar6.replaceChildren(el("span", { textContent: "Several visits" }), el("div", { className: "seg", role: "radiogroup", ariaLabel: "Several visits" }, g(false, "Separate messages"), g(true, "One stack")), el("span", { textContent:
+      `${group ? "All visits lie in one stack, which Android keeps closed: its pictures show after a tap." : "Every visit is a message by itself, and Android opens the newest with its large picture. From the sixth waiting message on, Android stacks them by itself."} A visit goes on until a camera has seen nobody for a minute; it is always one message, which gets its picture and name later.` }));
   }
 
   /* ---------- what arming does with somebody who is already in view (E.at_once, where the house has such a switch) ---------- */
@@ -555,7 +604,7 @@ class CctvDetectionPanel extends HTMLElement {
   /* ---------- Settings: who decides, 4K, arming, and the painted area of each camera ---------- */
   async setup(n) {
     const body = el("div");
-    this.main.append(el("h2", { textContent: "Alarm and detection" }), this.bar1, this.bar4, this.bar3, this.bar2, el("h2", { textContent: "Where people and vehicles count" }),
+    this.main.append(el("h2", { textContent: "Alarm and detection" }), this.bar1, this.bar3, this.bar2, el("h2", { textContent: "Phone messages" }), this.bar5, this.bar6, this.bar4, el("h2", { textContent: "Where people and vehicles count" }),
       el("p", { textContent: "Red is ignored: movement there does not wake the detection, and a person counts only with their feet and a quarter of the body outside the red. Our detection and the Reolink camera use the same area." }), body);
     await this.area(n, body, (this.cam ??= CAMS[0]));
   }
