@@ -349,12 +349,12 @@ class Failsafe:
 
     @callback
     def guardian_said(self, what, payload):
-        """The optional program that sets the cameras' own sirens. Once it was there, its loss is reported."""
+        """The program that sets the cameras' own sirens and notifications. Once it was there, its loss is reported."""
         old = self.trouble()
         if what == "status":
             self.guardian["status"] = payload
-            if payload == "online" and not self.kept["guardian"]:
-                self.kept["guardian"] = True
+            if payload in ("online", "idle") and self.kept["guardian"] != (payload == "online"):  # idle: it keeps nothing quiet, nobody would miss it
+                self.kept["guardian"] = payload == "online"
                 self.hass.async_create_task(self.save())
         elif what == "state":
             try:
@@ -381,7 +381,7 @@ class Failsafe:
         why = self.trouble()
         if not why or not self.wanted:
             return
-        text = {"gone": "the program that sets the cameras' own sirens is not running, so they react by themselves",
+        text = {"gone": "the program that keeps the cameras' own sirens and notifications quiet is not running, so they come by themselves again",
                 "failed": f"could not set the own siren of {', '.join(self.guardian.get('state', {}).get('failed', []))}",
                 "watcher": "the second watcher does not come any more. Nothing changes for now, but if the detection's machine dies too, the cameras' own sirens stay quiet for up to 70 minutes"}[why]
         text = f"{dt_util.now().strftime('%d %b %H:%M')}: {text}."

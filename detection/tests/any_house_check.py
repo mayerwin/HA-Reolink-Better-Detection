@@ -99,7 +99,7 @@ import start
 opt = f"{D}/options.json"; json.dump({"cameras": ["192.0.2.5", "192.0.2.6"], "vehicles": ["barn"], "faces": [], "reolink_user": "admin", "reolink_password": "x", "mqtt_host": "192.0.2.1", "mqtt_port": 1884, "sirens": True}, open(opt, "w"))
 e = start.settings({"OPTIONS": opt, "DATA": "/data"})
 check("add-on options", (e["CAMERAS"], e["VEHICLES"], e["SIRENS"], e["MQTT_PORT"], e["DEVICE"], e["HOUSE"]) == ("192.0.2.5 192.0.2.6", "barn", "1", "1884", "AUTO", "/data/house") and "FACES" not in e, e)
-check("three programs with sirens, two without", list(start.programs(e)) == ["trigger", "pictures", "guardian"] and len(start.programs({**e, "SIRENS": "0"})) == 2)
+check("three programs; the guardian leaves the sirens alone unless wanted", list(start.programs(e)) == ["trigger", "pictures", "guardian"] and [start.programs({**e, "SIRENS": x})["guardian"]["SIRENS"] for x in ("1", "0", "")] == ["1", "0", "0"])
 if os.name == "posix":  # start.py with stand-ins for the programs: the pictures crash once, then everything is told to stop
     import shutil, signal, time
     A = f"{D}/app"; os.makedirs(A); [shutil.copy(f"{APP}/{n}.py", A) for n in ("start", "setup", "companion")]

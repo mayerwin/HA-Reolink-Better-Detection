@@ -70,6 +70,60 @@ check("the current hour is always quiet, also across the hour", ok)
 check(f"server AND outside die at any minute: camera sirens back by themselves after {min(gaps)} to {max(gaps)} min", 9 <= min(gaps) and max(gaps) <= 71)
 check("the blank hours are at most 2 a day", all(cams[c].count("0") in (7, 14) for c in cams))
 
+# the cameras' own phone notifications (switch "Reolink notifies too"), with cameras that have their own hours
+import tempfile
+folder = tempfile.mkdtemp(); G.KEEP = os.path.join(folder, "push.json")
+NIGHT = "".join("1" if h < 7 or h > 20 else "0" for h in range(24)) * 7
+VEH = G.house.having("vehicles"); box, away, asked = {}, set(), [0]
+for c in G.CAMS:
+    for ip, ch, rec in G.places(c):
+        box[ip, ch] = {"enable": 0 if rec else 1, "table": {"AI_PEOPLE": NIGHT if c == "alley" else G.ON, "AI_VEHICLE": G.ON if c in VEH else "0" * 168, "AI_DOG_CAT": G.ON, "MD": "0" * 168}}
+class Camera:
+    def __init__(self, ip): self.ip = ip
+    def __enter__(self): asked[0] += 1; return self
+    def __exit__(self, *a): pass
+    def call(self, cmd, p):
+        if self.ip in away: raise OSError("camera away")
+        if cmd == "GetTime": return {"Time": {"hour": hour(), "min": int(fake.time() % 3600 // 60)}}
+        if cmd == "GetPushV20": b = box[self.ip, p["channel"]]; return {"Push": {"enable": b["enable"], "schedule": {"channel": p["channel"], "table": dict(b["table"])}}}
+        assert cmd == "SetPushV20" and set(p["Push"]) == {"schedule"}, "only the hours are ever sent"
+        t = p["Push"]["schedule"]; assert set(t["table"]) <= {"AI_PEOPLE", "AI_VEHICLE"}; box[self.ip, t["channel"]]["table"].update(t["table"]); return {}
+G.Reolink = Camera
+first = json.dumps(sorted((str(k), v) for k, v in box.items())); same = lambda: json.dumps(sorted((str(k), v) for k, v in box.items())) == first
+at = lambda c, kind="AI_PEOPLE": box[G.CAMS[c], G.house.CHANNEL[c]]["table"][kind]
+def fresh():
+    g.push, g.pushed, g.push_failed, g.push_again = G.Push(G.KEEP), {c: None for c in G.CAMS}, set(), {}
+g.only_ours, g.called, g.c = False, None, types.SimpleNamespace(publish=lambda *a: None); fresh()
+class Kick:
+    def set(self): pass
+g.kick = Kick(); one = g.one
+def both(c): one(c); g.one_push(c)
+g.one = both
+word[0], beats[0] = list(G.CAMS), set(G.CAMS); run(60); check("both wanted: no camera is ever asked", asked[0] == 0 and same())
+g.message(None, None, msg("cctv-trigger/reolink-messages/set", "OFF", True)); run(6)
+check("only ours: this hour is empty for people on every camera", len(g.push_quiet()) == N and all(at(c)[hour()] == "0" for c in G.CAMS))
+check("vehicles only where we report vehicles; animals and movement untouched", all((at(c, "AI_VEHICLE")[hour()] == "0") for c in VEH) and all(b["table"]["AI_DOG_CAT"] == G.ON and b["table"]["MD"] == "0" * 168 for b in box.values()))
+check("a recorder that does not notify is left alone", all(b["table"]["AI_PEOPLE"] != "" and (b["enable"] or b["table"]["AI_PEOPLE"].count("0") in (0, NIGHT.count("0"))) for b in box.values()))
+ok = True
+for m in range(26 * 6): run(30); CLOCK[0] += 570; run(3); run(15); ok &= all(at(c)[hour()] == "0" for c in G.CAMS) and all(at(c).count("0") <= 14 for c in G.CAMS if c != "alley")
+check("26 hours long: the current hour is empty, never more than two a day", ok)
+check("own hours of the owner stay as they were", all(n == "0" for n, o in zip(at("alley"), NIGHT) if o == "0"))
+n = next((i for i in range(60) if run(1, ha=False) or same()), None); check(f"Home Assistant gone: everything exactly as before after {n} s", n is not None and n <= 30 and not g.push.kept)
+run(12); check("Home Assistant back: quiet again", len(g.push_quiet()) == N)
+fresh(); g.only_ours = False; run(6); check("restarted while quiet, meanwhile switched to both: exactly as before", same())
+g.only_ours = True; run(6); t = box[G.CAMS["backyard"], G.house.CHANNEL["backyard"]]["table"]; later = (hour() + 5) % 24; t["AI_PEOPLE"] = "".join("0" if i % 24 == later else x for i, x in enumerate(t["AI_PEOPLE"]))
+g.only_ours = False; run(6); check("changed in Reolink's app meanwhile: the change stays, our empty hour comes back", at("backyard") == "".join("0" if i % 24 == later else "1" for i in range(168))); t["AI_PEOPLE"] = G.ON; check("  and nothing else changed", same())
+g.only_ours = True; away.add(G.CAMS["alley"]); run(6); check("a camera away: reported, the others quiet", g.push_failed == {"alley"} and len(g.push_quiet()) == N - 1); away.clear(); CLOCK[0] += 61; run(6); check("it is back: quiet too", len(g.push_quiet()) == N and not g.push_failed)
+away.add(G.CAMS["alley"]); g.only_ours = False; run(9); check("away while giving back: reported", g.push_failed == {"alley"}); away.clear(); run(6); check("back: exactly as before", same() and not g.push_failed)
+# the power goes at the worst moment: written down, but the camera not yet or just changed
+g.only_ours = True; run(6); CLOCK[0] += 3600 * 3; old = Camera.call
+def cut(self, cmd, p):
+    if cmd == "SetPushV20": raise OSError("power gone")
+    return old(self, cmd, p)
+Camera.call = cut; run(15); Camera.call = old; fresh(); g.only_ours = False; run(6); check("power gone between writing down and changing the camera: no hour is lost", same())
+G.KEEP = os.path.join(folder, "missing", "push.json"); fresh(); g.only_ours = True; run(6); check("nowhere to write it down: the cameras stay as they are", same() and len(g.push_failed) == N)
+w, G.SIRENS = [], False; g.c = types.SimpleNamespace(publish=lambda *a: w.append(a[1])); g.only_ours = False; g.call_out(); g.only_ours = True; g.call_out(); g.call_out(); check("without sirens it is only missed while it keeps something quiet", w == ["idle", "online"]); G.SIRENS = True
+
 # link: when does a camera count as watched?
 l = L.Link(["a", "b"], [], lambda *x: None)
 check("never judged a picture: not watched", not l.watching("a"))

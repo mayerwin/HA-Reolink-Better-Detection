@@ -1,5 +1,5 @@
-"""Everything in one container, for Docker and for the Home Assistant add-on: the integration (companion.py), setup on the first start, then the detection, the pictures and, if wanted, the guardian of the
-cameras' own sirens. Each is a program of its own; one that ends is started again alone.
+"""Everything in one container, for Docker and for the Home Assistant add-on: the integration (companion.py), setup on the first start, then the detection, the pictures and the guardian of the
+cameras' own notifications and, if wanted, sirens. Each is a program of its own; one that ends is started again alone.
 
 From the environment, or as an add-on from /data/options.json (names in small letters):
   CAMERAS        addresses of the recorder or the cameras, with spaces: on the first start and when they change, setup.py asks them and writes the settings to HOUSE
@@ -48,8 +48,7 @@ def settings(env):
 def programs(e):
     d = e["DATA"]
     out = {"trigger": e, "pictures": {**e, "DATA": f"{d}/pictures", "SNAPS": f"{d}/snaps", "LOGS": d, "FACES": e["FACE_MODELS"]}}
-    if e.get("SIRENS") == "1":
-        out["guardian"] = e
+    out["guardian"] = {**e, "SIRENS": "1" if e.get("SIRENS") == "1" else "0"}  # also there without the sirens: for "Reolink notifies too"
     return out
 
 

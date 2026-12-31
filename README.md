@@ -28,6 +28,7 @@ If it ever stops, **the cameras' own detection takes over by itself**.
 | 🎯&nbsp;**Few&nbsp;false&nbsp;alarms** | A large YOLO26 model at 1376 x 768 (2048 x 768 for two-lens cameras), rules about movement and size, and a second look at anything that could be a cat. A car counts only when it drives, not when somebody opens its boot. |
 | 🛟&nbsp;**A&nbsp;failsafe** | When a camera has not been judged for some seconds, its sensor follows the camera's own detection, and you get a message. It goes back by itself after a good minute. |
 | 📱&nbsp;**One&nbsp;message&nbsp;per&nbsp;visit** | The text comes at once, the picture is added to the same message, then the name if the face is known. |
+| ⚖️&nbsp;**Try&nbsp;it&nbsp;beside&nbsp;Reolink** | Reolink's notifications go on at first, so you can compare. When you trust this one, press *Only ours* in the settings: Reolink's stay quiet, and come back by themselves if this detection fails. |
 | 🎨&nbsp;**Painted&nbsp;areas** | Paint on the live picture what should be ignored. You see at once which visits of the last days would no longer have counted. The same area is written to the camera. |
 | 🙂&nbsp;**Faces,&nbsp;if&nbsp;you&nbsp;want** | Names for the people you know. Everything stays in your Home Assistant. |
 | 🔇&nbsp;**The&nbsp;cameras'&nbsp;sirens** | Optional: quiet while this detection decides, given back when it fails. |

@@ -20,6 +20,7 @@ OPTIONS = {
     vol.Optional("mode_disarmed"): cv.string,
     vol.Optional("disarm"): {vol.Required("action"): cv.service, vol.Optional("data"): dict},
     vol.Optional("at_once"): cv.entity_id,  # switch: alarm at once for somebody already in view when arming
+    vol.Optional("messages"): cv.entity_id,  # the home's own switch for phone messages, where it sends them itself instead of "phones"
     vol.Optional("live"): {vol.Required("sub"): cv.string, vol.Required("main"): cv.string},  # go2rtc's websocket for smooth live video, {cam} = the camera
     vol.Optional("note"): cv.string,  # one more sentence while the cameras' own detection is chosen
 }

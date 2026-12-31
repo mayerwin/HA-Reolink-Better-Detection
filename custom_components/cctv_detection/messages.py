@@ -1,6 +1,8 @@
 """One message on the phone per visit, that gets better by itself: text at once, then the picture (about 0.1 s later), then the name if the face is known.
 It makes a sound once: Android and iOS replace a message with the same tag, "alert_once" keeps the later steps silent. A message that was swiped away never comes
 back: the app reports the swipe, and no further step is sent. A tap opens the visit in the panel, which removes the message.
+Every visit is a group of its own: Android opens the newest message by itself, with its picture large, but not when it lies in a group with others (from the sixth
+waiting visit on Android groups them all the same). iPhones stack by the group, and never open a message by themselves: one group for all there.
 The phone gets the picture from Home Assistant with its own login: it is never public and never at Google or Apple."""
 from __future__ import annotations
 
@@ -12,7 +14,7 @@ import time
 from homeassistant.components import mqtt
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_state_change_event
-from homeassistant.util import dt as dt_util
+from homeassistant.util import dt as dt_util, slugify
 
 _LOGGER = logging.getLogger(__name__)
 BASE = "cctv-trigger"
@@ -49,10 +51,14 @@ class Messages:
         q = self.opts.get("quiet")
         return bool(q) and (s := self.hass.states.get(q["entity"])) is not None and s.state in q["states"]
 
+    def apple(self, service):
+        return any(e.data.get("manufacturer") == "Apple" and service == f"notify.mobile_app_{slugify(e.data.get('device_name', ''))}" for e in self.hass.config_entries.async_entries("mobile_app"))
+
     async def send(self, title, message, data):
         async def one(service):
+            own = {**data, "group": "cctv"} if "group" in data and self.apple(service) else data
             try:
-                await self.hass.services.async_call(*service.split(".", 1), {**({"title": title} if title else {}), "message": message, "data": data}, blocking=True)
+                await self.hass.services.async_call(*service.split(".", 1), {**({"title": title} if title else {}), "message": message, "data": own}, blocking=True)
             except Exception as x:  # noqa: BLE001  one phone less must not stop the others
                 _LOGGER.warning("message not sent with %s: %s", service, type(x).__name__)
         await asyncio.gather(*map(one, self.opts["phones"]))
@@ -91,7 +97,7 @@ class Messages:
         what = ("Person" if n <= 1 else f"{n} people") if person else ("Vehicle" if n <= 1 else f"{n} vehicles")
         title = lambda w: " · ".join(filter(None, ("TEST" if e.get("test") else "", w, cam.capitalize())))
         text = dt_util.as_local(dt_util.utc_from_timestamp(e["t"])).strftime("%H:%M:%S")
-        look = {"tag": tag, "group": "cctv", "channel": "Cameras", "importance": "high", "priority": "high", "ttl": 0, "alert_once": True, "color": "#FFB300" if person else "#40A9FF",
+        look = {"tag": tag, "group": tag, "channel": "Cameras", "importance": "high", "priority": "high", "ttl": 0, "alert_once": True, "color": "#FFB300" if person else "#40A9FF",
                 "notification_icon": "mdi:walk" if person else "mdi:car", "when": int(e["t"]), "clickAction": f"/camera-detection/message/{tag}", "url": f"/camera-detection/message/{tag}",
                 "sticky": "true", "timeout": 86400, "confirmation": True}
         done = lambda: tag in self.gone or self.quiet and not e.get("test")

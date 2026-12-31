@@ -230,7 +230,7 @@ class House(_View):
 
     async def get(self, request):
         d = self.admin(request)
-        return self.json({**d["box"].house, "entities": d["entities"]()})
+        return self.json({**d["box"].house, "entities": d["entities"](), "phones": d["phones"]})
 
 
 class Ask(_View):
@@ -458,7 +458,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     def entities():
         """What the panel shows and switches; it leaves out what this house does not have."""
         own = safe.entity_ids() if safe and not safe.shadow else {}
-        return {**own, **{k: opts[k] for k in ("wanted", "in_charge", "mode", "mode_disarmed", "disarm", "at_once", "live") if opts.get(k)}}
+        return {**own, **{k: opts[k] for k in ("wanted", "in_charge", "mode", "mode_disarmed", "disarm", "at_once", "messages", "live") if opts.get(k)}}
 
     hass.data[DOMAIN] = {"box": box, "link": link, "areas": areas, "failsafe": safe, "entities": entities, "phones": bool(opts.get("phones"))}
     await panel_custom.async_register_panel(

@@ -1,8 +1,8 @@
 /* "Camera detection": Live, Visits, Faces, Settings, and one visit full screen (class Visit). Part of the cctv_detection component; everything comes from /api/cctv_detection/*. */
 const API = "/api/cctv_detection";
 /* which cameras there are: the detection says it (trigger/house.py). The last answer is remembered, so nothing waits for it */
-let CAMS = [], WIDE = new Set(), FACES = [], E = {}; // E: the entities this home has for "who decides", the alarm's mode and so on (options.py)
-const house = (d) => { E = d.entities ?? {}; CAMS = d.cameras.map((c) => c.name); WIDE = new Set(d.cameras.filter((c) => c.wide).map((c) => c.name)); FACES = d.cameras.filter((c) => c.faces).map((c) => c.name); };
+let CAMS = [], WIDE = new Set(), FACES = [], VEHICLES = [], PHONES, E = {}; // E: the entities this home has for "who decides", the alarm's mode and so on (options.py)
+const house = (d) => { E = d.entities ?? {}; PHONES = d.phones; VEHICLES = d.cameras.filter((c) => c.vehicles).map((c) => c.name); CAMS = d.cameras.map((c) => c.name); WIDE = new Set(d.cameras.filter((c) => c.wide).map((c) => c.name)); FACES = d.cameras.filter((c) => c.faces).map((c) => c.name); };
 try { house(JSON.parse(localStorage.getItem("cctv-house"))); } catch {}
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const two = (n) => String(n).padStart(2, "0");
@@ -334,6 +334,7 @@ class CctvDetectionPanel extends HTMLElement {
     this.charge();
     this.always();
     this.arming();
+    this.both();
   }
   set route(r) { if (this._hass) this.look(); }
   set narrow(n) { this._narrow = n; if (this.menu) this.menu.narrow = n; }
@@ -355,7 +356,7 @@ class CctvDetectionPanel extends HTMLElement {
     this.one?.close();
     this.one = id && Visit.fits(id) ? new Visit(this, id, kind === "message") : null;
     if (this.main && this.tab === "live") this.one ? this.run++ : this.show("live"); // the live tiles rest behind an open visit
-    if (!this.one && !this.main && this._hass) { this.tab = id ? "visits" : this.tab; this.build(); this.charge(); this.always(); this.arming(); }
+    if (!this.one && !this.main && this._hass) { this.tab = id ? "visits" : this.tab; this.build(); this.charge(); this.always(); this.arming(); this.both(); }
   }
   open(id) { history.pushState(null, "", `/camera-detection/visit/${id}`); this.look(); }
   shut() { // the cross in the corner
@@ -370,7 +371,7 @@ class CctvDetectionPanel extends HTMLElement {
     this.tabs = Object.fromEntries([["live", "Live"], ["visits", "Visits"], ["faces", "Faces"], ["setup", "Settings"]].map(([k, t]) => [k, el("button", { textContent: t, role: "tab", onclick: () => this.show(k) })]));
     this.main = el("main");
     this.shadowRoot.append(el("style", { textContent: CSS }), el("header", {}, this.menu, el("h1", { textContent: "Camera detection" }), ...Object.values(this.tabs)), this.main);
-    this.bar1 = el("div", { className: "charge" }); this.bar2 = el("div", { className: "charge" }); this.bar3 = el("div", { className: "charge" }); // in Settings
+    this.bar1 = el("div", { className: "charge" }); this.bar2 = el("div", { className: "charge" }); this.bar3 = el("div", { className: "charge" }); this.bar4 = el("div", { className: "charge" }); // in Settings
     this.show(this.tab);
   }
   async get(path) {
@@ -382,7 +383,7 @@ class CctvDetectionPanel extends HTMLElement {
   home() {
     this.homed ??= this.get("house").then((r) => r.json()).then((d) => {
       if (!d.cameras.length) throw new Error("The detection has not told yet which cameras there are.");
-      const was = CAMS.length; house(d); this.was = this.was3 = undefined; this.charge(); this.always(); this.arming();
+      const was = CAMS.length; house(d); this.was = this.was3 = this.was4 = undefined; this.charge(); this.always(); this.arming(); this.both();
       try { localStorage.setItem("cctv-house", JSON.stringify(d)); } catch {}
       return was;
     }).catch((e) => { this.homed = null; if (!CAMS.length) throw e; });
@@ -424,6 +425,24 @@ class CctvDetectionPanel extends HTMLElement {
     const text = !known ? "The detection does not answer." : on.length ? `${on.map(cap).join(" and ")}: detection and face search use the 4K picture all the time, so faces are searched at once. Costs about a quarter of a processor core per camera.`
       : "Detection uses the small picture. 4K is opened for the face search when a person is detected; its first picture comes 2 to 4 seconds later.";
     this.bar2.replaceChildren(el("span", { textContent: "4K all the time" }), el("div", { className: "seg on2" }, ...cams.map(b)), el("span", { textContent: text }));
+  }
+
+  /* ---------- Reolink's own notifications beside ours (switch.cctv_trigger_reolink_messages, from guardian.py) ---------- */
+  both() {
+    const id = "switch.cctv_trigger_reolink_messages", s = this._hass.states[id], st = s?.state, a = s?.attributes ?? {}, none = E.messages ? this._hass.states[E.messages]?.state !== "on" : PHONES === false, who = this._hass.states[E.in_charge]?.state, key = JSON.stringify([st, a.push_quiet, a.push_failed, none, who]);
+    if (key === this.was4) return;
+    this.was4 = key; this.bar4.hidden = !s;
+    const on = st === "on", known = ["on", "off"].includes(st), b = (v, t) => el("button", { role: "radio", ariaChecked: String(known && on === v), disabled: !known || (!v && on && none), textContent: t, onclick: async (e) => {
+      if (on === v) return;
+      e.target.disabled = true;
+      try { await this._hass.callService("switch", v ? "turn_on" : "turn_off", { entity_id: id }); } catch { this.was4 = null; this.both(); this.say("This could not be switched.", null, true); }
+    } });
+    const failed = a.push_failed ?? [], quiet = a.push_quiet ?? [], what = !VEHICLES.length ? "people" : VEHICLES.length === CAMS.length ? "people and vehicles" : `people (on ${VEHICLES.map(cap).join(" and ")} also vehicles)`;
+    const text = !known ? "The detection does not answer. Reolink's notifications come." : failed.length ? `Could not be set on ${failed.map(cap).join(", ")} yet. It is tried again.`
+      : on ? `Reolink's app notifies you as well, so you can compare the two.${!none ? "" : E.messages ? " Ours are switched off at the moment." : " Choose a phone for our messages first, in Settings, Devices & services, Camera detection."}`
+      : none ? "Nobody is notified: Reolink's notifications are off, and so are ours."
+      : `Reolink's notifications about ${what} are ${quiet.length === CAMS.length ? "off" : quiet.length ? `off on ${quiet.map(cap).join(", ")}` : who === "own trigger" ? "being turned off" : "still on: our detection is not in charge"}. If our detection or Home Assistant fails, they come back within about half a minute. This holds for every phone with the Reolink app.`;
+    this.bar4.replaceChildren(el("span", { textContent: "Phone messages" }), el("div", { className: "seg", role: "radiogroup", ariaLabel: "Phone messages" }, b(true, "Ours and Reolink's"), b(false, "Only ours")), el("span", { className: failed.length || !known || (!on && none) ? "bad" : "", textContent: text }));
   }
 
   /* ---------- what arming does with somebody who is already in view (E.at_once, where the house has such a switch) ---------- */
@@ -536,7 +555,7 @@ class CctvDetectionPanel extends HTMLElement {
   /* ---------- Settings: who decides, 4K, arming, and the painted area of each camera ---------- */
   async setup(n) {
     const body = el("div");
-    this.main.append(el("h2", { textContent: "Alarm and detection" }), this.bar1, this.bar3, this.bar2, el("h2", { textContent: "Where people and vehicles count" }),
+    this.main.append(el("h2", { textContent: "Alarm and detection" }), this.bar1, this.bar4, this.bar3, this.bar2, el("h2", { textContent: "Where people and vehicles count" }),
       el("p", { textContent: "Red is ignored: movement there does not wake the detection, and a person counts only with their feet and a quarter of the body outside the red. Our detection and the Reolink camera use the same area." }), body);
     await this.area(n, body, (this.cam ??= CAMS[0]));
   }
